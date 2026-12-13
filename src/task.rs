@@ -17,7 +17,8 @@ pub struct TaskList {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Task {
     completed: bool,
-    task: String,
+    #[serde(rename = "task")]
+    title: String,
     description: Option<String>,
 }
 
@@ -39,7 +40,7 @@ impl TaskListCollection {
         }
     }
 
-    pub fn get_list_names(&self) -> Vec<String> {
+    pub fn list_names(&self) -> Vec<String> {
         self.task_lists
             .iter()
             .map(|tl| tl.name().to_string())
@@ -114,10 +115,10 @@ impl TaskList {
 }
 
 impl Task {
-    pub fn new(task: &str, description: Option<&str>) -> Self {
+    pub fn new(title: &str, description: Option<&str>) -> Self {
         Task {
             completed: false,
-            task: task.to_string(),
+            title: title.to_string(),
             description: description.map(String::from),
         }
     }
@@ -130,19 +131,19 @@ impl Task {
         self.completed
     }
 
-    pub fn task(&self) -> &str {
-        &self.task
+    pub fn title(&self) -> &str {
+        &self.title
     }
 
-    pub fn rename(&mut self, new_task: &str) {
-        self.task = new_task.to_owned();
+    pub fn rename(&mut self, new_title: &str) {
+        self.title = new_title.to_owned();
     }
 
     pub fn description(&self) -> Option<&str> {
         self.description.as_deref()
     }
 
-    pub fn change_description(&mut self, description: Option<&str>) {
+    pub fn set_description(&mut self, description: Option<&str>) {
         self.description = description.map(String::from);
     }
 }
@@ -171,5 +172,23 @@ pub fn load_or_default(path: &str) -> TaskListCollection {
         load_from_file(path).unwrap_or_default()
     } else {
         TaskListCollection::new()
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+
+    #[test]
+    fn task_json_key_stays_task() {
+        let mut list = TaskList::new("Projects");
+        list.add_task(Task::new("todo", None));
+        let json = serde_json::to_string(&list).unwrap();
+        assert!(json.contains("\"task\":\"todo\""));
+
+        let loaded: TaskList =
+            serde_json::from_str(r#"{"name":"Projects","tasks":[{"completed":false,"task":"todo","description":null}]}"#)
+                .unwrap();
+        assert_eq!(loaded.get_task(0).unwrap().title(), "todo");
     }
 }

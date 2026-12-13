@@ -5,32 +5,32 @@ use ratatui::{
     widgets::{Block, Clear, List, ListItem, Paragraph, StatefulWidget, Widget, Wrap},
 };
 
-use super::{App, CurrentInterface, CurrentLayout, WriteType};
+use super::{App, Focus, InputPurpose, Screen};
 
 impl Widget for &mut App {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        match self.current_layout {
-            CurrentLayout::Task => self.render_task_layout(area, buf),
-            CurrentLayout::Help => todo!("Implement help layout rendering"),
-            CurrentLayout::Exit => {} // TODO: confirm exit
+        match self.screen {
+            Screen::Main => self.render_main(area, buf),
+            Screen::Help => todo!("Implement help layout rendering"),
+            Screen::Exit => {} // TODO: confirm exit
         }
     }
 }
 
 impl App {
-    fn render_task_layout(&mut self, area: Rect, buf: &mut Buffer) {
+    fn render_main(&mut self, area: Rect, buf: &mut Buffer) {
         let chunks = Layout::horizontal([Constraint::Length(20), Constraint::Fill(1)]).split(area);
 
-        let task_menu_area = chunks[0];
-        let task_body_area = chunks[1];
+        let list_panel_area = chunks[0];
+        let task_panel_area = chunks[1];
 
-        self.render_task_menu(task_menu_area, buf);
-        self.render_task_body(task_body_area, buf);
+        self.render_list_panel(list_panel_area, buf);
+        self.render_task_panel(task_panel_area, buf);
 
-        self.write_widget(area, buf);
-        self.render_error_message(area, buf);
+        self.render_input(area, buf);
+        self.render_error(area, buf);
 
-        if self.task_collection != self.original_task_collection {
+        if self.task_collection != self.saved_task_collection {
             let unsaved_area = Rect {
                 x: area.x + 1,
                 y: area.y + area.height.saturating_sub(1),
@@ -43,19 +43,19 @@ impl App {
         }
     }
 
-    fn render_task_menu(&mut self, area: Rect, buf: &mut Buffer) {
-        let items: Vec<_> = self.task_collection.get_list_names();
+    fn render_list_panel(&mut self, area: Rect, buf: &mut Buffer) {
+        let items: Vec<_> = self.task_collection.list_names();
 
         let mut block = Block::bordered()
-            .title("Task Menu")
+            .title("Lists")
             .title_alignment(Alignment::Left);
 
-        if self.current_interface == CurrentInterface::TaskMenu {
+        if self.focus == Focus::Lists {
             block = block.border_style(Style::new().light_blue());
         }
 
         if items.is_empty() {
-            Paragraph::new("No Tasks Found")
+            Paragraph::new("No Lists")
                 .block(block)
                 .centered()
                 .render(area, buf);
@@ -66,21 +66,28 @@ impl App {
                     .add_modifier(Modifier::BOLD),
             );
 
-            StatefulWidget::render(list, area, buf, &mut self.menu_state);
+            StatefulWidget::render(list, area, buf, &mut self.list_state);
         }
     }
 
-    fn render_task_body(&mut self, area: Rect, buf: &mut Buffer) {
+    fn render_task_panel(&mut self, area: Rect, buf: &mut Buffer) {
+        let title = self
+            .list_state
+            .selected()
+            .and_then(|index| self.task_collection.get_list(index))
+            .map(|list| list.name().to_string())
+            .unwrap_or_else(|| "Tasks".to_string());
+
         let mut block = Block::bordered()
-            .title("Tasks")
+            .title(title)
             .title_alignment(Alignment::Center);
 
-        if self.current_interface == CurrentInterface::TaskBody {
+        if self.focus == Focus::Tasks {
             block = block.border_style(Style::new().light_blue());
         }
 
         if let Some(tasks) = self
-            .menu_state
+            .list_state
             .selected()
             .and_then(|index| self.task_collection.get_list(index))
             .map(|list| list.tasks())
@@ -91,14 +98,15 @@ impl App {
                 if item.is_completed() {
                     list_items.push(
                         ListItem::new(
-                            format!("\u{2611} {}", item.task()).add_modifier(Modifier::CROSSED_OUT),
+                            format!("\u{2611} {}", item.title())
+                                .add_modifier(Modifier::CROSSED_OUT),
                         )
                         .gray(),
                     );
                 } else {
-                    list_items.push(
-                        ListItem::new(format!("\u{2610} {}", item.task()).bold().white()),
-                    );
+                    list_items.push(ListItem::new(
+                        format!("\u{2610} {}", item.title()).bold().white(),
+                    ));
                 }
             }
 
@@ -113,7 +121,7 @@ impl App {
             let selected_idx = self.task_state.selected().unwrap_or(0) as u16;
 
             if let Some((list_index, task_index)) =
-                self.menu_state.selected().zip(self.task_state.selected())
+                self.list_state.selected().zip(self.task_state.selected())
                 && let Some(task) = self
                     .task_collection
                     .get_list(list_index)
@@ -127,23 +135,22 @@ impl App {
                 Clear.render(description_area, buf);
                 let description = task.description().unwrap_or("").to_string();
 
-                if self.current_interface == CurrentInterface::Write
-                    && self.write_input.write_type == WriteType::TaskDescription
+                if self.focus == Focus::Input && self.input.purpose == InputPurpose::EditDescription
                 {
-                    self.write_widget(description_area, buf);
+                    self.render_input(description_area, buf);
                 } else {
-                    self.description_widget(&description, description_area, buf);
+                    self.render_description(&description, description_area, buf);
                 }
             }
         } else {
             let msg_area = area.centered(Constraint::Length(40), Constraint::Length(1));
-            let msg = if self.menu_state.selected().is_none() {
-                "No Task Selected"
+            let msg = if self.list_state.selected().is_none() {
+                "No List Selected"
             } else {
-                "No Tasks Available"
+                "No Tasks Yet"
             };
 
-            if self.menu_state.selected().is_some() {
+            if self.list_state.selected().is_some() {
                 block.render(area, buf);
             }
 
@@ -151,7 +158,7 @@ impl App {
         }
     }
 
-    fn description_widget(&mut self, description: &str, area: Rect, buf: &mut Buffer) {
+    fn render_description(&mut self, description: &str, area: Rect, buf: &mut Buffer) {
         let block = Block::bordered()
             .border_style(Style::new().light_green())
             .title("Description")
@@ -163,48 +170,48 @@ impl App {
             .render(area, buf);
     }
 
-    pub(super) fn write_widget(&mut self, area: Rect, buf: &mut Buffer) {
+    pub(super) fn render_input(&mut self, area: Rect, buf: &mut Buffer) {
         let area = area.centered(Constraint::Length(30), Constraint::Length(3));
-        if self.current_interface == CurrentInterface::Write {
+        if self.focus == Focus::Input {
             Clear.render(area, buf);
 
-            let mut write_block = Block::bordered().border_style(Style::new().light_blue());
+            let mut input_block = Block::bordered().border_style(Style::new().light_blue());
 
-            match self.write_input.write_type {
-                WriteType::Menu => {
-                    write_block = write_block
-                        .title("New Menu")
+            match self.input.purpose {
+                InputPurpose::NewList => {
+                    input_block = input_block
+                        .title("New List")
                         .title_alignment(Alignment::Center);
                 }
-                WriteType::Task => {
-                    write_block = write_block
+                InputPurpose::NewTask => {
+                    input_block = input_block
                         .title("New Task")
                         .title_alignment(Alignment::Center);
                 }
-                WriteType::RenameMenu => {
-                    write_block = write_block
-                        .title("New Menu Name")
+                InputPurpose::RenameList => {
+                    input_block = input_block
+                        .title("Rename List")
                         .title_alignment(Alignment::Center);
                 }
-                WriteType::RenameTask => {
-                    write_block = write_block
-                        .title("New Task Name")
+                InputPurpose::RenameTask => {
+                    input_block = input_block
+                        .title("Rename Task")
                         .title_alignment(Alignment::Center);
                 }
-                WriteType::TaskDescription => {
-                    write_block = write_block
-                        .title("Description")
+                InputPurpose::EditDescription => {
+                    input_block = input_block
+                        .title("Edit Description")
                         .title_alignment(Alignment::Center);
                 }
             }
 
-            Paragraph::new(self.write_input.final_input())
+            Paragraph::new(self.input.value())
                 .wrap(Wrap { trim: false })
-                .block(write_block)
+                .block(input_block)
                 .render(area, buf);
 
             self.cursor_position = Some(Position::new(
-                area.x + self.write_input.character_index as u16 + 1,
+                area.x + self.input.cursor as u16 + 1,
                 area.y + 1,
             ));
         } else {
@@ -212,7 +219,7 @@ impl App {
         }
     }
 
-    fn render_error_message(&mut self, area: Rect, buf: &mut Buffer) {
+    fn render_error(&mut self, area: Rect, buf: &mut Buffer) {
         if let Some(ref msg) = self.error_message {
             let error_area = Rect {
                 x: area.x,
@@ -226,12 +233,12 @@ impl App {
         }
     }
 
-    pub(super) fn enter_write(&mut self, write_type: WriteType, set_input: Option<&str>) {
-        self.previous_layout = self.current_layout;
-        self.previous_interface = self.current_interface;
-        self.write_input.reset_cursor();
-        self.write_input.input = set_input.unwrap_or_default().to_string();
-        self.write_input.write_type = write_type;
-        self.current_interface = CurrentInterface::Write;
+    pub(super) fn begin_input(&mut self, purpose: InputPurpose, preset: Option<&str>) {
+        self.previous_screen = self.screen;
+        self.previous_focus = self.focus;
+        self.input.reset_cursor();
+        self.input.value = preset.unwrap_or_default().to_string();
+        self.input.purpose = purpose;
+        self.focus = Focus::Input;
     }
 }

@@ -1,6 +1,6 @@
 pub(crate) mod event;
+pub(crate) mod input;
 pub(crate) mod ui;
-mod write;
 
 use color_eyre::Result;
 use crossterm::event::{Event, KeyEventKind};
@@ -9,37 +9,37 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::task;
-use write::{WriteInterface, WriteType};
+use input::{InputPurpose, TextInput};
 
 pub struct App {
     pub(crate) exit: bool,
-    pub(crate) current_layout: CurrentLayout,
-    pub(crate) current_interface: CurrentInterface,
-    pub(crate) previous_layout: CurrentLayout,
-    pub(crate) previous_interface: CurrentInterface,
+    pub(crate) screen: Screen,
+    pub(crate) focus: Focus,
+    pub(crate) previous_screen: Screen,
+    pub(crate) previous_focus: Focus,
     pub(crate) save_path: Option<PathBuf>,
-    pub(crate) original_task_collection: task::TaskListCollection,
+    pub(crate) saved_task_collection: task::TaskListCollection,
     pub(crate) task_collection: task::TaskListCollection,
-    pub(crate) menu_state: ListState,
+    pub(crate) list_state: ListState,
     pub(crate) task_state: ListState,
-    pub(crate) write_input: WriteInterface,
+    pub(crate) input: TextInput,
     pub(crate) cursor_position: Option<Position>,
     pub(crate) error_message: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum CurrentLayout {
-    Task,
+pub(crate) enum Screen {
+    Main,
     Help,
     #[allow(dead_code)]
     Exit,
 }
 
 #[derive(PartialEq, Clone, Copy)]
-pub(crate) enum CurrentInterface {
-    TaskMenu,
-    TaskBody,
-    Write,
+pub(crate) enum Focus {
+    Lists,
+    Tasks,
+    Input,
     Help,
     #[allow(dead_code)]
     Exit, // TODO: confirm exit
@@ -54,22 +54,22 @@ impl Default for App {
                 .map(task::load_or_default)
                 .unwrap_or_default()
         };
-        let original = load(&save_path);
+        let loaded = load(&save_path);
         Self {
             exit: false,
-            current_layout: CurrentLayout::Task,
-            current_interface: CurrentInterface::TaskMenu,
-            previous_layout: CurrentLayout::Task,
-            previous_interface: CurrentInterface::TaskMenu,
+            screen: Screen::Main,
+            focus: Focus::Lists,
+            previous_screen: Screen::Main,
+            previous_focus: Focus::Lists,
             save_path,
-            original_task_collection: original.clone(),
-            task_collection: original,
-            menu_state: ListState::default().with_selected(Some(0)),
+            saved_task_collection: loaded.clone(),
+            task_collection: loaded,
+            list_state: ListState::default().with_selected(Some(0)),
             task_state: ListState::default().with_selected(None),
-            write_input: WriteInterface {
-                input: String::new(),
-                character_index: 0,
-                write_type: WriteType::Menu,
+            input: TextInput {
+                value: String::new(),
+                cursor: 0,
+                purpose: InputPurpose::NewList,
             },
             cursor_position: None,
             error_message: None,
